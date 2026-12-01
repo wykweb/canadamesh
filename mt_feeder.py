@@ -163,16 +163,52 @@ def province_of(topic):
     return "Canada"
 
 
+def province_at(lat, lon):
+    """Rough province from a position (only used to pick an island; never published)."""
+    if not (41 <= lat <= 84 and -141 <= lon <= -52):
+        return None
+    if lat >= 60:
+        return "Yukon" if lon < -124 else "NWT" if lon < -102 else "Nunavut" if lon < -64 else "Quebec"
+    if lon < -120:
+        return "British Columbia"
+    if lon < -110:
+        return "Alberta"
+    if lon < -101.5:
+        return "Saskatchewan"
+    if lon < -95.1:
+        return "Manitoba"
+    if lon < -79.5:
+        return "Ontario"
+    if lon < -74.5:
+        return "Ontario" if lat < 46 else "Quebec"
+    if lon < -66.9 and lat > 47.3 or lon < -69:
+        return "Quebec"
+    if lon > -60 or (lat > 51.5 and lon > -67):
+        return "Newfoundland"
+    if 45.9 <= lat <= 47.1 and -64.5 <= lon <= -61.9:
+        return "PEI"
+    if lon > -64.4 and lat < 46.1 or lon > -61.9:
+        return "Nova Scotia"
+    return "New Brunswick"
+
+
+def sfixed(v):
+    return struct.unpack("<i", v)[0] if isinstance(v, (bytes, bytearray)) and len(v) == 4 else None
+
+
 # ------------------------------------------------------------ rolling state
 class Mesh:
     def __init__(self):
         self.nodes = {}     # num -> {name, short, role, gw, last, prov: {name: last}}
         self.links = {}     # "a-b" -> [hits, last]
         self.packets = {}   # "from:id" -> ms first heard (24 h, de-duplicated)
+        self.roots = {}     # topic root -> message count (diagnostics)
         self.lock = threading.Lock()
 
     def _node(self, num, now):
         n = self.nodes.setdefault(num, {"name": None, "short": None, "role": None, "gw": False, "last": now, "prov": {}})
+        n.setdefault("pos", None)
+        n.setdefault("via", None)
         n["last"] = max(n["last"], now)
         return n
 
@@ -194,10 +230,14 @@ class Mesh:
         if not pkt or not pkt["from"] or pkt["from"] == BROADCAST:
             return
         prov = province_of(topic)
+        root = "/".join(topic.split("/")[:3])
         with self.lock:
+            self.roots[root] = self.roots.get(root, 0) + 1
             src = self._node(pkt["from"], now)
             src["prov"][prov] = now
             gw = node_num(pkt["gateway"])
+            if gw and gw != pkt["from"]:
+                src["via"] = gw
             if gw:
                 g = self._node(gw, now)
                 g["gw"] = True
@@ -225,6 +265,10 @@ class Mesh:
                 src["name"] = text(first(m, 1)) or src["name"]
                 src["short"] = text(first(m, 2)) or src["short"]
                 src["role"] = first(m, 3, 0)
+                self._position(src, first(m, 9), first(m, 10))
+            elif port == PORT_POSITION:
+                pos = fields(body)
+                self._position(src, first(pos, 1), first(pos, 2))
             elif port == PORT_NEIGHBORINFO:
                 ni = fields(body)
                 me = first(ni, 1)
@@ -249,6 +293,15 @@ class Mesh:
         except ValueError:
             pass
 
+    @staticmethod
+    def _position(node, lat_raw, lon_raw):
+        lat, lon = sfixed(lat_raw), sfixed(lon_raw)
+        if lat is None or lon is None or (lat == 0 and lon == 0):
+            return
+        place = province_at(lat / 1e7, lon / 1e7)
+        if place:
+            node["pos"] = place  # only the province is kept, never coordinates
+
     def prune(self, now, keep_days):
         cutoff = now - keep_days * DAY
         with self.lock:
@@ -271,6 +324,19 @@ def display_name(num, n):
     return name or (f"Meshtastic {n['short']}" if n.get("short") else f"Meshtastic {num & 0xFFFF:04x}")
 
 
+def province(num, n, nodes, depth=0):
+    """Topic province first, then the node's own position, then its gateway's province."""
+    named = {k: v for k, v in n["prov"].items() if k != "Canada"}
+    if named:
+        return max(named.items(), key=lambda kv: kv[1])[0]
+    if n.get("pos"):
+        return n["pos"]
+    via = n.get("via")
+    if via and depth == 0 and via in nodes:
+        return province(via, nodes[via], nodes, 1)
+    return "Canada"
+
+
 def snapshot(mesh, public_id, now, max_age_days=7):
     with mesh.lock:
         nodes, ids = [], {}
@@ -279,7 +345,7 @@ def snapshot(mesh, public_id, now, max_age_days=7):
                 continue
             rid = public_id(f"mt:{num:08x}")
             ids[num] = rid
-            prov = max(n["prov"].items(), key=lambda kv: kv[1])[0] if n["prov"] else "Canada"
+            prov = province(num, n, mesh.nodes)
             role = ROLE.get(n["role"], "other") if n["role"] is not None else ("repeater" if n["gw"] else "other")
             nodes.append({"id": rid, "name": display_name(num, n), "role": role, "observer": bool(n["gw"]),
                           "cluster": prov, "lastSeen": n["last"]})
@@ -351,6 +417,7 @@ def main():
     client.loop_start()
 
     last_save = 0
+    last_roots = int(time.time() * 1000)
     while True:
         time.sleep(a.every)
         now = int(time.time() * 1000)
@@ -363,6 +430,12 @@ def main():
         print(f"{counts['msgs']} msgs; published {len(snap['nodes'])} nodes, {len(snap['links'])} links; "
               f"{json.dumps(provinces, ensure_ascii=False)}", flush=True)
         counts["msgs"] = 0
+        if now - last_roots >= 10 * 60_000:
+            with mesh.lock:
+                top = sorted(mesh.roots.items(), key=lambda kv: -kv[1])[:12]
+                mesh.roots.clear()
+            print("topic roots (10 min): " + ", ".join(f"{k}={v}" for k, v in top), flush=True)
+            last_roots = now
         if now - last_save >= 5 * 60_000:
             write_atomic(mesh.dump(), a.state)
             last_save = now

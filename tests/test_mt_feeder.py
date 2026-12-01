@@ -114,6 +114,33 @@ class DecodeTests(unittest.TestCase):
         self.assertEqual(mesh.nodes, {})
 
 
+def sf(num, val):  # sfixed32 field
+    return vint(num << 3 | 5) + struct.pack("<i", val)
+
+
+class ProvinceTests(unittest.TestCase):
+    def test_province_at_cities(self):
+        for (lat, lon), want in {(51.05, -114.07): "Alberta", (53.55, -113.49): "Alberta", (49.28, -123.12): "British Columbia",
+                                 (50.45, -104.61): "Saskatchewan", (49.9, -97.14): "Manitoba", (43.65, -79.38): "Ontario",
+                                 (45.42, -75.69): "Ontario", (45.5, -73.57): "Quebec", (46.81, -71.21): "Quebec",
+                                 (45.96, -66.64): "New Brunswick", (44.65, -63.57): "Nova Scotia", (46.24, -63.13): "PEI",
+                                 (47.56, -52.71): "Newfoundland", (60.72, -135.05): "Yukon", (62.45, -114.37): "NWT",
+                                 (63.75, -68.52): "Nunavut"}.items():
+            self.assertEqual(m.province_at(lat, lon), want, (lat, lon))
+        self.assertIsNone(m.province_at(40.7, -74.0))  # New York
+
+    def test_short_root_uses_position_then_gateway(self):
+        mesh = m.Mesh()
+        pos = sf(1, 510500000) + sf(2, -1140700000)
+        mesh.ingest("msh/CA/2/e/LongFast/!0000beef", envelope(0xbeef, 1, encrypted=data_msg(m.PORT_POSITION, pos), gateway="!0000beef"), NOW)
+        mesh.ingest("msh/CA/2/e/LongFast/!0000beef", envelope(0x60, 2, data=data_msg(1, b"x"), hop_limit=1), NOW)
+        snap = m.snapshot(mesh, public_id, NOW)
+        clusters = {n["name"]: n["cluster"] for n in snap["nodes"]}
+        self.assertEqual(clusters["Meshtastic beef"], "Alberta")  # own position
+        self.assertEqual(clusters["Meshtastic 0060"], "Alberta")  # via its gateway
+        self.assertNotIn("51.05", str(mesh.dump()))  # no coordinates kept
+
+
 class SnapshotTests(unittest.TestCase):
     def build(self):
         mesh = m.Mesh()
