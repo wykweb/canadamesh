@@ -200,6 +200,13 @@ class SnapshotTests(unittest.TestCase):
         again.load(__import__("json").loads(__import__("json").dumps(mesh.dump())))
         self.assertEqual(set(again.nodes), set(mesh.nodes))
         self.assertEqual(again.links, mesh.links)
+        self.assertEqual(m.snapshot(again, public_id, NOW)["stats"]["totalPackets"], 1)  # count survives a restart
+
+    def test_duplicate_copies_count_once(self):
+        mesh = m.Mesh()
+        for gw in ("!0000beef", "!0000cafe", "!0000beef"):
+            mesh.ingest(f"msh/CA/AB/2/e/LongFast/{gw}", envelope(0x10, 42, data=data_msg(1, b"x"), gateway=gw), NOW)
+        self.assertEqual(m.snapshot(mesh, public_id, NOW)["stats"]["totalPackets"], 1)
 
 
 if __name__ == "__main__":

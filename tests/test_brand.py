@@ -26,6 +26,7 @@ class BrandTests(unittest.TestCase):
             self.assertIn('href="https://meshmonitoring.com/"', html)
             self.assertNotIn("Room ↔", html)
             self.assertNotIn('value="room"', html)
+            self.assertNotIn("Active observers", html)
             self.assertIn('value="client_mute" /><span>Client mute</span>', html)
             self.assertIn('title="ROUTER, ROUTER_LATE, ROUTER_CLIENT"', html)
             self.assertIn("The feed refreshes every minute.", html)

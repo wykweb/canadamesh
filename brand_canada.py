@@ -61,6 +61,10 @@ INDEX = [
               <label><input type="checkbox" name="role" value="other" /><span>Other</span></label>""",
      "\n".join(f'              <label title="{tip}"><input type="checkbox" name="role" value="{value}" /><span>{label}</span></label>'
                for value, label, tip in MT_FILTERS)),
+    # metric labels: Meshtastic has MQTT gateways, not observers
+    ("<div><dt>Active observers</dt><dd id=\"metric-network\">", "<div><dt>Active gateways</dt><dd id=\"metric-network\">"),
+    ("<div><dt>Network packets</dt><dd id=\"activity-observer\">Unknown</dd></div><div><dt>Active observers</dt>",
+     "<div><dt>Packets (24 h)</dt><dd id=\"activity-observer\">Unknown</dd></div><div><dt>Active gateways</dt>"),
     # neon colour key
     (">Repeater ↔ repeater</span>", ">Router ↔ router</span>"),
     (">Companion ↔ repeater</span>", ">Client ↔ router</span>"),
@@ -95,6 +99,12 @@ FILES = {
         ("`${node.name} — ${node.role}, ", f"`${{node.name}} — ${{{LABEL}}}, "),
         ("`${node.name} ${node.cluster} ${node.role} ${status}`",
          f"`${{node.name}} ${{node.cluster}} ${{node.role}} ${{{LABEL}}} ${{node.mtRole || \"\"}} ${{status}}`"),
+        ("`Sample: ${state.snapshot.nodes.length.toLocaleString()} recent directory entries and ${coverage.sampledRoutes} recorded routes. Lines join consecutive identified hops.`",
+         "`${state.snapshot.nodes.length.toLocaleString()} Meshtastic nodes heard in the last 7 days and ${coverage.sampledRoutes} links. Lines come from direct receptions, NeighborInfo and traceroutes.`"),
+        ('"Links come from resolved adjacent hops in the route sample; signal strength is not reported."',
+         '"Links come from direct receptions by MQTT gateways, NeighborInfo reports and traceroutes; signal strength is not shown."'),
+        ('"No resolved adjacent hops for this node in the sampled routes."',
+         '"No links for this node yet: it has not been heard directly by a gateway, in NeighborInfo or in a traceroute."'),
         ('["Province", node.cluster]', '["Meshtastic role", node.mtRole || "Not reported yet"], ["Province", node.cluster]'),
     ],
     # Province islands: size from node count, homes placed west to east.

@@ -209,6 +209,7 @@ class Mesh:
         self.links = {}     # "a-b" -> [hits, last]
         self.packets = {}   # "from:id" -> ms first heard (24 h, de-duplicated)
         self.roots = {}     # topic root -> message count (diagnostics)
+        self.minutes = {}   # minute -> unique packets first heard then (24 h; saved with the state)
         self.seed = {}      # num -> (long, short, role) from another collector, used only until a node names itself
         self.lock = threading.Lock()
 
@@ -253,7 +254,11 @@ class Mesh:
                 if pkt["hop_start"] and pkt["hop_limit"] == pkt["hop_start"] and gw != pkt["from"]:
                     self._link(pkt["from"], gw, now)  # heard directly, no hops
             if pkt["id"]:
-                self.packets.setdefault(f"{pkt['from']}:{pkt['id']}", now)
+                key = f"{pkt['from']}:{pkt['id']}"
+                if key not in self.packets:
+                    self.packets[key] = now
+                    minute = now // 60_000
+                    self.minutes[minute] = self.minutes.get(minute, 0) + 1
             self._payload(pkt, src, now)
 
     def _payload(self, pkt, src, now):
@@ -331,14 +336,17 @@ class Mesh:
             self.nodes = {k: v for k, v in self.nodes.items() if v["last"] >= cutoff}
             self.links = {k: v for k, v in self.links.items() if v[1] >= cutoff}
             self.packets = {k: v for k, v in self.packets.items() if v >= now - DAY}
+            self.minutes = {k: v for k, v in self.minutes.items() if k * 60_000 >= now - DAY}
 
     def dump(self):
         with self.lock:
-            return {"nodes": {str(k): v for k, v in self.nodes.items()}, "links": self.links}
+            return {"nodes": {str(k): v for k, v in self.nodes.items()}, "links": self.links,
+                    "minutes": {str(k): v for k, v in self.minutes.items()}}
 
     def load(self, data):
         self.nodes = {int(k): v for k, v in data.get("nodes", {}).items()}
         self.links = {k: list(v) for k, v in data.get("links", {}).items()}
+        self.minutes = {int(k): v for k, v in data.get("minutes", {}).items()}
 
 
 # ------------------------------------------------------------ snapshot
@@ -382,7 +390,7 @@ def snapshot(mesh, public_id, now, max_age_days=7):
                 links.append({"from": ids[a], "to": ids[b], "routes": max(1, hits), "lastSeen": last})
         day_ago = now - DAY
         gateways = sum(1 for n in mesh.nodes.values() if n["gw"] and n["last"] >= day_ago)
-        packets = sum(1 for t in mesh.packets.values() if t >= day_ago)
+        packets = sum(v for k, v in mesh.minutes.items() if k * 60_000 >= day_ago)
     nodes.sort(key=lambda n: n["id"])
     links.sort(key=lambda l: (l["from"], l["to"]))
     return {"schema": 2, "generatedAt": now, "nodes": nodes, "links": links,
