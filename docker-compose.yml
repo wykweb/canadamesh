@@ -39,7 +39,7 @@ services:
       LAGOON_UPSTREAM: /site
       LAGOON_OUTPUT: /site/public/data/snapshot.json
       MESH_STATE: /data/mesh-state.json
-      NAME_SEED_URL: ${NAME_SEED_URL:-http://meshdash:8080/api/state}
+      NAME_SEED_URL: ${NAME_SEED_URL:-}
     command:
       - sh
       - -c

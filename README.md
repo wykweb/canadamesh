@@ -21,8 +21,8 @@ not either. The island shrinks as positions arrive.
 ## Names
 
 Meshtastic nodes broadcast their name (NodeInfo) only every few hours. Until a node has done so, the collector
-looks its name and role up in [MeshDash](https://meshdash.meshmonitoring.com)'s 30-day history (internal
-`/api/state`, refreshed every 30 minutes). Only nodes Canada Mesh has heard itself are named this way, and a name a
+looks its name and role up in [MeshDash](https://meshdash.meshmonitoring.com/#traffic)'s 30-day history (refreshed every 30 minutes, when the
+deployment provides a lookup source). Only nodes Canada Mesh has heard itself are named this way, and a name a
 node sends itself always wins. Nodes unknown to both show as "Meshtastic xxxx" (last 4 hex digits of the node number).
 
 Built on **[Krabs Lagoon](https://github.com/n30nex/Krabs-Lagoon)** by **n30nex** / [Canadaverse](https://canadaverse.org/)
@@ -53,7 +53,7 @@ node's exact role, e.g. `ROUTER_LATE`.
 | Client mute | CLIENT_MUTE, CLIENT_HIDDEN | crab |
 | Tracker / TAK | TRACKER, TAK, TAK_TRACKER, LOST_AND_FOUND | owl, cyan links |
 | Sensor | SENSOR | owl, cyan links |
-| Unknown | no NodeInfo received yet (and none in MeshDash) | owl, cyan links |
+| Unknown | no NodeInfo received yet (and none in [MeshDash](https://meshdash.meshmonitoring.com/#traffic)) | owl, cyan links |
 | Gateway (MQTT) | any node that uplinks to MQTT; also "MQTT gateway: Yes" in the inspector | (any) |
 
 ## Run
@@ -63,6 +63,6 @@ MQTT_USER=... MQTT_PASS=... docker compose up -d
 ```
 
 Settings: `MQTT_HOST` (default `mqtt.mt.gt`), `MQTT_PORT` (1883), `MQTT_TOPIC` (`msh/CA/#`), `MQTT_USER`, `MQTT_PASS`,
-`NAME_SEED_URL` (MeshDash `/api/state`; empty to turn name lookup off),
+`NAME_SEED_URL` (optional name-lookup source set by the deployment; empty = off),
 `UPSTREAM_REF` (pinned upstream commit). Tests: `python -m unittest discover tests` with `LAGOON_UPSTREAM` pointing
 at an upstream checkout.
