@@ -47,6 +47,7 @@ services:
         pip install --no-cache-dir -q --root-user-action=ignore 'paho-mqtt>=2,<3' cryptography
         python -I /site/yyc/brand_yyc.py /site/public/index.html
         python -I /site/yyc/brand_canada.py /site/public/index.html
+        python -I /site/yyc/nav_lagoons.py /site/public/index.html --current canadamesh
         exec python -I -u /site/yyc/mt_feeder.py
     volumes:
       - site:/site
