@@ -12,7 +12,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from brand_yyc import _key  # noqa: E402  (same colour-key markup as the first pass)
 
 SITE = "https://canadamesh.meshmonitoring.com/"
-MT_ROLE = '{repeater: "Router", companion: "Client", observer: "Gateway", room: "Room", other: "Other"}'
+# (filter value, label, Meshtastic roles it covers)
+MT_FILTERS = [
+    ("router", "Router", "ROUTER, ROUTER_LATE, ROUTER_CLIENT"),
+    ("repeater", "Repeater", "REPEATER"),
+    ("client", "Client", "CLIENT, CLIENT_BASE"),
+    ("client_mute", "Client mute", "CLIENT_MUTE, CLIENT_HIDDEN"),
+    ("tracker", "Tracker / TAK", "TRACKER, TAK, TAK_TRACKER, LOST_AND_FOUND"),
+    ("sensor", "Sensor", "SENSOR"),
+    ("unknown", "Unknown", "No NodeInfo received yet"),
+    ("observer", "Gateway (MQTT)", "Any node uplinking to MQTT"),
+]
+MT_JS = ("const MT_GROUPS = " + repr([[v, l] for v, l, _ in MT_FILTERS]).replace("'", '"') + ";\n"
+         "const MT_LABEL = Object.fromEntries(MT_GROUPS);\n")
+LABEL = "(MT_LABEL[node.mtGroup] || node.role)"
 
 INDEX = [
     ("<title>Bearspaw Den Mesh | MeshMonitoring</title>", "<title>Canada Mesh | MeshMonitoring</title>"),
@@ -37,13 +50,17 @@ INDEX = [
      "Observations come from the Canadaverse Meshtastic MQTT (public default channels only). Lagoon uses no local radio."),
     ("YYC totals for the last 24 hours.", "Canada-wide totals for the last 24 hours."),
     ("This YYC Lagoon groups Calgary-area nodes into neighbourhoods by role: repeaters, rooms and companions. It is not a geographic map.",
-     "Canada Mesh puts each province on its own island, from the MQTT topic the node was heard on, laid out roughly west to east. It is not a geographic map."),
+     "Canada Mesh puts each province on its own island, laid out roughly west to east: from the MQTT topic (msh/CA/AB → Alberta), else the node's position, else its gateway's province. Nodes with none of these sit on the Canada (msh/CA) island. It is not a geographic map."),
     ("Lines represent neighbours identified by CoreScope and consecutive hops identified by Beacon.",
      "Lines come from direct receptions by MQTT gateways, NeighborInfo reports and traceroutes."),
-    # role filter labels
-    ('value="repeater" /><span>Repeater</span>', 'value="repeater" /><span>Router</span>'),
-    ('value="companion" /><span>Companion</span>', 'value="companion" /><span>Client</span>'),
-    ('value="observer" /><span>Observer</span>', 'value="observer" /><span>Gateway</span>'),
+    # Role filters: Meshtastic roles instead of MeshCore's
+    ("""              <label><input type="checkbox" name="role" value="repeater" /><span>Repeater</span></label>
+              <label><input type="checkbox" name="role" value="companion" /><span>Companion</span></label>
+              <label><input type="checkbox" name="role" value="observer" /><span>Observer</span></label>
+              <label><input type="checkbox" name="role" value="room" /><span>Room</span></label>
+              <label><input type="checkbox" name="role" value="other" /><span>Other</span></label>""",
+     "\n".join(f'              <label title="{tip}"><input type="checkbox" name="role" value="{value}" /><span>{label}</span></label>'
+               for value, label, tip in MT_FILTERS)),
     # neon colour key
     (">Repeater ↔ repeater</span>", ">Router ↔ router</span>"),
     (">Companion ↔ repeater</span>", ">Client ↔ router</span>"),
@@ -64,24 +81,33 @@ FILES = {
         ('["Activity source", "CoreScope + Beacon"]', '["Activity source", "Canadaverse MQTT"]'),
         ('["Observer region", node.cluster]', '["Province", node.cluster]'),
         ('["Observer facet", node.observer ? "Yes" : "No"]', '["MQTT gateway", node.observer ? "Yes" : "No"]'),
-        # Meshtastic role names everywhere the page prints a role
-        ("label.textContent = role[0].toUpperCase() + role.slice(1);",
-         f"label.textContent = ({MT_ROLE})[role] || role;"),
+        # Meshtastic role groups: filters, counts and every place the page prints a role
+        ('import { LagoonRenderer } from "./krabs-lagoon/renderer.js";\n',
+         'import { LagoonRenderer } from "./krabs-lagoon/renderer.js";\n' + MT_JS),
+        ('["repeater", "companion", "observer", "room", "other"].map((role) => [role, state.visibleNodes.filter((node) => node.role === role || (role === "observer" && node.observer)).length])',
+         'MT_GROUPS.map(([role]) => [role, state.visibleNodes.filter((node) => node.mtGroup === role || (role === "observer" && node.observer)).length])'),
+        ("label.textContent = role[0].toUpperCase() + role.slice(1);", "label.textContent = MT_LABEL[role] || role;"),
+        ("roles.has(node.role) || (node.observer", "roles.has(node.mtGroup) || (node.observer"),
         ("`${node.role[0].toUpperCase() + node.role.slice(1)} in the current public snapshot.`",
-         f"`${{({MT_ROLE})[node.role] || node.role}} in the current public snapshot.`"),
-        ("${node.name}, ${node.role}, ", f"${{node.name}}, ${{({MT_ROLE})[node.role] || node.role}}, "),
-        ("`${node.role} · ${node.status}", f"`${{({MT_ROLE})[node.role] || node.role}} · ${{node.status}}"),
-        ("`${node.name} — ${node.role}, ", f"`${{node.name}} — ${{({MT_ROLE})[node.role] || node.role}}, "),
+         f"`${{{LABEL}}} in the current public snapshot.`"),
+        ("${node.name}, ${node.role}, ", f"${{node.name}}, ${{{LABEL}}}, "),
+        ("`${node.role} · ${node.status}", f"`${{{LABEL}}} · ${{node.status}}"),
+        ("`${node.name} — ${node.role}, ", f"`${{node.name}} — ${{{LABEL}}}, "),
         ("`${node.name} ${node.cluster} ${node.role} ${status}`",
-         f"`${{node.name}} ${{node.cluster}} ${{node.role}} ${{({MT_ROLE})[node.role] || \"\"}} ${{status}}`"),
+         f"`${{node.name}} ${{node.cluster}} ${{node.role}} ${{{LABEL}}} ${{node.mtRole || \"\"}} ${{status}}`"),
+        ('["Province", node.cluster]', '["Meshtastic role", node.mtRole || "Not reported yet"], ["Province", node.cluster]'),
     ],
     # Province islands: size from node count, homes placed west to east.
+    "scripts/krabs-lagoon/url-state.js": [
+        ('const ROLES = new Set(["repeater", "companion", "observer", "room", "other"]);',
+         "const ROLES = new Set(" + repr([v for v, _, _ in MT_FILTERS]).replace("'", '"') + ");"),
+    ],
     "scripts/krabs-lagoon/layout.js": [
         ("    const home = /Repeaters$/.test(name) ? [720, 330] : /Companions$/.test(name) ? [265, 400] : /Rooms$/.test(name) ? [1000, 640] : null;\n",
          "    const home = ({\"Yukon\": [150, 150], \"NWT\": [330, 130], \"Nunavut\": [560, 120],\n"
          "      \"British Columbia\": [150, 420], \"Alberta\": [360, 430], \"Saskatchewan\": [550, 470], \"Manitoba\": [700, 390],\n"
          "      \"Ontario\": [790, 600], \"Quebec\": [960, 400], \"New Brunswick\": [1060, 590], \"PEI\": [1150, 520],\n"
-         "      \"Nova Scotia\": [1140, 680], \"Newfoundland\": [1130, 250], \"Canada\": [560, 700]})[name] || null;\n"),
+         "      \"Nova Scotia\": [1140, 680], \"Newfoundland\": [1130, 250], \"Canada (msh/CA)\": [560, 700]})[name] || null;\n"),
         ("    const island = /Repeaters$/.test(name) ? 120 : /Companions$/.test(name) ? 108 : /Rooms$/.test(name) ? 80 : 0;\n",
          "    const island = Math.max(34, Math.min(100, 24 + Math.sqrt(members.length) * 6));\n"),
         ("    const clusterRadius = island ? innerRadius + Math.max(40, Math.min(120, Math.sqrt(members.length) * 14))\n",

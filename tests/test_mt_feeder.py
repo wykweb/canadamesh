@@ -129,6 +129,26 @@ class ProvinceTests(unittest.TestCase):
             self.assertEqual(m.province_at(lat, lon), want, (lat, lon))
         self.assertIsNone(m.province_at(40.7, -74.0))  # New York
 
+    def test_generic_island_name(self):
+        mesh = m.Mesh()
+        mesh.ingest("msh/CA/2/e/LongFast/!0000beef", envelope(0x61, 3, data=data_msg(1, b"x"), hop_limit=1), NOW)
+        clusters = {n["cluster"] for n in m.snapshot(mesh, public_id, NOW)["nodes"]}
+        self.assertEqual(clusters, {"Canada (msh/CA)"})
+
+    def test_name_seed_fills_only_unnamed_and_only_heard_nodes(self):
+        mesh = m.Mesh()
+        mesh.ingest("msh/CA/AB/2/e/LongFast/!0000beef",
+                    envelope(0x10, 1, encrypted=data_msg(m.PORT_NODEINFO, user(0x10, "Own Name", "OWN", role=2))), NOW)
+        mesh.ingest("msh/CA/AB/2/e/LongFast/!0000beef", envelope(0x11, 2, data=data_msg(1, b"x"), hop_limit=1), NOW)
+        mesh.apply_seed({0x10: ("Seed Name", "SD", 0), 0x11: ("Calgary Hill", "CH", 11), 0x999: ("Elsewhere", "EL", 0)})
+        self.assertEqual(mesh.nodes[0x10]["name"], "Own Name")
+        self.assertEqual((mesh.nodes[0x11]["name"], mesh.nodes[0x11]["role"]), ("Calgary Hill", 11))
+        self.assertNotIn(0x999, mesh.nodes)
+        mesh.ingest("msh/CA/AB/2/e/LongFast/!0000beef", envelope(0x999, 3, data=data_msg(1, b"x"), hop_limit=1), NOW)
+        self.assertEqual(mesh.nodes[0x999]["name"], "Elsewhere")  # named as soon as it is heard
+        by = {n["name"]: n for n in m.snapshot(mesh, public_id, NOW)["nodes"]}
+        self.assertEqual((by["Calgary Hill"]["mtRole"], by["Calgary Hill"]["mtGroup"]), ("ROUTER_LATE", "router"))
+
     def test_short_root_uses_position_then_gateway(self):
         mesh = m.Mesh()
         pos = sf(1, 510500000) + sf(2, -1140700000)
@@ -158,6 +178,9 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(by["YYC Router"]["cluster"], "Alberta")
         self.assertEqual(by["Van Client"]["role"], "companion")
         self.assertEqual(by["Van Client"]["cluster"], "British Columbia")
+        self.assertEqual((by["YYC Router"]["mtRole"], by["YYC Router"]["mtGroup"]), ("ROUTER", "router"))
+        self.assertEqual((by["Van Client"]["mtRole"], by["Van Client"]["mtGroup"]), ("CLIENT", "client"))
+        self.assertEqual((by["Meshtastic beef"]["mtRole"], by["Meshtastic beef"]["mtGroup"]), (None, "unknown"))
         self.assertNotIn("Meshtastic 0021", by)  # older than 7 days
         self.assertTrue(by["Meshtastic beef"]["observer"])
         self.assertEqual(s["schema"], 2)

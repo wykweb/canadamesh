@@ -33,6 +33,12 @@ PROVINCES = {
 # Meshtastic Config.DeviceConfig.Role -> Lagoon role
 ROLE = {0: "companion", 1: "companion", 2: "repeater", 3: "repeater", 4: "repeater", 5: "other",
         6: "other", 7: "other", 8: "companion", 9: "other", 10: "other", 11: "repeater", 12: "companion"}
+ROLE_NAMES = {0: "CLIENT", 1: "CLIENT_MUTE", 2: "ROUTER", 3: "ROUTER_CLIENT", 4: "REPEATER", 5: "TRACKER", 6: "SENSOR",
+              7: "TAK", 8: "CLIENT_HIDDEN", 9: "LOST_AND_FOUND", 10: "TAK_TRACKER", 11: "ROUTER_LATE", 12: "CLIENT_BASE"}
+# Meshtastic role -> filter group shown on the page
+GROUP = {0: "client", 12: "client", 1: "client_mute", 8: "client_mute", 2: "router", 3: "router", 11: "router",
+         4: "repeater", 5: "tracker", 7: "tracker", 9: "tracker", 10: "tracker", 6: "sensor"}
+GENERIC = "Canada (msh/CA)"  # nodes whose topic, position and gateway give no province
 PORT_POSITION, PORT_NODEINFO, PORT_TRACEROUTE, PORT_NEIGHBORINFO, PORT_MAPREPORT = 3, 4, 70, 71, 73
 
 
@@ -160,7 +166,7 @@ def province_of(topic):
         code = parts[2].upper()
         if code in PROVINCES:
             return PROVINCES[code]
-    return "Canada"
+    return GENERIC
 
 
 def province_at(lat, lon):
@@ -203,12 +209,14 @@ class Mesh:
         self.links = {}     # "a-b" -> [hits, last]
         self.packets = {}   # "from:id" -> ms first heard (24 h, de-duplicated)
         self.roots = {}     # topic root -> message count (diagnostics)
+        self.seed = {}      # num -> (long, short, role) from another collector, used only until a node names itself
         self.lock = threading.Lock()
 
     def _node(self, num, now):
         n = self.nodes.setdefault(num, {"name": None, "short": None, "role": None, "gw": False, "last": now, "prov": {}})
         n.setdefault("pos", None)
         n.setdefault("via", None)
+        self._fill(num, n)
         n["last"] = max(n["last"], now)
         return n
 
@@ -293,6 +301,21 @@ class Mesh:
         except ValueError:
             pass
 
+    def _fill(self, num, n):
+        seed = self.seed.get(num)
+        if seed:
+            n["name"] = n["name"] or seed[0]
+            n["short"] = n["short"] or seed[1]
+            if n["role"] is None and seed[2] is not None:
+                n["role"] = seed[2]
+
+    def apply_seed(self, seed):
+        """seed: {num: (long, short, role)}; fills only nodes that have not named themselves."""
+        with self.lock:
+            self.seed = seed
+            for num, n in self.nodes.items():
+                self._fill(num, n)
+
     @staticmethod
     def _position(node, lat_raw, lon_raw):
         lat, lon = sfixed(lat_raw), sfixed(lon_raw)
@@ -326,7 +349,7 @@ def display_name(num, n):
 
 def province(num, n, nodes, depth=0):
     """Topic province first, then the node's own position, then its gateway's province."""
-    named = {k: v for k, v in n["prov"].items() if k != "Canada"}
+    named = {k: v for k, v in n["prov"].items() if k not in (GENERIC, "Canada")}
     if named:
         return max(named.items(), key=lambda kv: kv[1])[0]
     if n.get("pos"):
@@ -334,7 +357,7 @@ def province(num, n, nodes, depth=0):
     via = n.get("via")
     if via and depth == 0 and via in nodes:
         return province(via, nodes[via], nodes, 1)
-    return "Canada"
+    return GENERIC
 
 
 def snapshot(mesh, public_id, now, max_age_days=7):
@@ -347,8 +370,11 @@ def snapshot(mesh, public_id, now, max_age_days=7):
             ids[num] = rid
             prov = province(num, n, mesh.nodes)
             role = ROLE.get(n["role"], "other") if n["role"] is not None else ("repeater" if n["gw"] else "other")
+            known = n["role"] is not None
             nodes.append({"id": rid, "name": display_name(num, n), "role": role, "observer": bool(n["gw"]),
-                          "cluster": prov, "lastSeen": n["last"]})
+                          "cluster": prov, "lastSeen": n["last"],
+                          "mtRole": ROLE_NAMES.get(n["role"], "UNKNOWN") if known else None,
+                          "mtGroup": GROUP.get(n["role"], "unknown") if known else "unknown"})
         links = []
         for key, (hits, last) in mesh.links.items():
             a, b = (int(x) for x in key.split("-"))
@@ -363,6 +389,22 @@ def snapshot(mesh, public_id, now, max_age_days=7):
             "stats": {"activeObservers": gateways, "totalPackets": packets, "windowHours": 24,
                       "since": day_ago, "until": now},
             "coverage": {"directoryHasMore": False, "sampledRoutes": len(links), "sources": ["mqtt"]}}
+
+
+def load_seed(url, timeout=60, max_bytes=64_000_000):
+    """Names and roles from MeshDash's /api/state (nodes: num, long, short, role)."""
+    from urllib.request import Request, urlopen
+    with urlopen(Request(url, headers={"Accept": "application/json", "User-Agent": "CanadaMesh/1"}), timeout=timeout) as r:
+        body = r.read(max_bytes + 1)
+    if len(body) > max_bytes:
+        raise ValueError("seed too large")
+    seed = {}
+    for n in json.loads(body).get("nodes", []):
+        num, long_name = n.get("num"), n.get("long")
+        if isinstance(num, int) and isinstance(long_name, str) and long_name.strip():
+            role = n.get("role") if isinstance(n.get("role"), int) else None
+            seed[num] = (long_name.strip()[:100], (n.get("short") or "")[:8] or None, role)
+    return seed
 
 
 def write_atomic(data, path):
@@ -383,6 +425,8 @@ def main():
     p.add_argument("--output", type=Path, default=Path(os.environ.get("LAGOON_OUTPUT", "/site/public/data/snapshot.json")))
     p.add_argument("--state", type=Path, default=Path(os.environ.get("MESH_STATE", "/data/mesh-state.json")))
     p.add_argument("--every", type=int, default=60)
+    p.add_argument("--seed-url", default=os.environ.get("NAME_SEED_URL", ""),
+                   help="optional MeshDash /api/state URL used to name nodes that have not sent NodeInfo yet")
     p.add_argument("--max-age-days", type=int, default=7)
     a = p.parse_args()
 
@@ -415,6 +459,18 @@ def main():
     client.reconnect_delay_set(5, 120)
     client.connect_async(a.host, a.port, keepalive=60)
     client.loop_start()
+
+    def seed_loop():
+        while a.seed_url:
+            try:
+                seed = load_seed(a.seed_url)
+                mesh.apply_seed(seed)
+                print(f"name seed: {len(seed)} named nodes available", flush=True)
+            except Exception as exc:
+                print(f"name seed failed: {type(exc).__name__}: {exc}", flush=True)
+            time.sleep(30 * 60)
+
+    threading.Thread(target=seed_loop, daemon=True).start()
 
     last_save = 0
     last_roots = int(time.time() * 1000)
