@@ -24,6 +24,8 @@ class BrandTests(unittest.TestCase):
             self.assertIn('<span>Router</span>', html)
             self.assertIn('https://github.com/wykweb/canadamesh">GitHub</a>', html)
             self.assertIn('href="https://meshmonitoring.com/"', html)
+            self.assertNotIn("Room ↔", html)
+            self.assertIn("The feed refreshes every minute.", html)
             for word in ("CoreScope", "Beacon"):
                 self.assertNotIn(word, html)
             for rel, reps in brand_canada.FILES.items():

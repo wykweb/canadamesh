@@ -8,6 +8,9 @@ Each replacement is skipped with a note if the text is not found.
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brand_yyc import _key  # noqa: E402  (same colour-key markup as the first pass)
+
 SITE = "https://canadamesh.meshmonitoring.com/"
 MT_ROLE = '{repeater: "Router", companion: "Client", observer: "Gateway", room: "Room", other: "Other"}'
 
@@ -45,6 +48,9 @@ INDEX = [
     (">Repeater ↔ repeater</span>", ">Router ↔ router</span>"),
     (">Companion ↔ repeater</span>", ">Client ↔ router</span>"),
     (">Companion ↔ companion / room</span>", ">Client ↔ client</span>"),
+    # Meshtastic has no rooms: drop those two key entries
+    (_key("#c04dff", "Room ↔ repeater"), ""),
+    (_key("#ff3df2", "Room ↔ room"), ""),
 ]
 
 FILES = {
