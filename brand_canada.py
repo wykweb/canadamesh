@@ -1,0 +1,112 @@
+"""Second relabel pass for Canada Mesh (Meshtastic, Canada-wide).
+
+Runs after brand_yyc.py (which gives the Bearspaw look and shared features) and
+turns its YYC / MeshCore wording into Meshtastic wording, and its role islands
+into one island per province placed roughly west to east like a map of Canada.
+Each replacement is skipped with a note if the text is not found.
+"""
+from pathlib import Path
+import sys
+
+SITE = "https://canadamesh.meshmonitoring.com/"
+MT_ROLE = '{repeater: "Router", companion: "Client", observer: "Gateway", room: "Room", other: "Other"}'
+
+INDEX = [
+    ("<title>Bearspaw Den Mesh | MeshMonitoring</title>", "<title>Canada Mesh | MeshMonitoring</title>"),
+    ("https://bearspaw.meshmonitoring.com/\" />", f"{SITE}\" />"),
+    ('<strong>Bearspaw Den Mesh</strong><span>Krabs Lagoon by Canadaverse</span>',
+     '<strong>Canada Mesh</strong><span>Meshtastic · Krabs Lagoon by Canadaverse</span>'),
+    ('<h1 id="lagoon-title">Bearspaw Den Mesh</h1>', '<h1 id="lagoon-title">Canada Mesh</h1>'),
+    ("<p>YYC MeshCore · CoreScope + Beacon</p>", "<p>Meshtastic · Canadaverse MQTT</p>"),
+    ('https://github.com/wykweb/bearspaw-den">GitHub</a>', 'https://github.com/wykweb/canadamesh">GitHub</a>'),
+    ('<a href="https://bearspaw.meshmonitoring.com/">Bearspaw Den Mesh</a>',
+     '<a href="https://bearspaw.meshmonitoring.com/">Bearspaw Den Mesh</a><a href="https://canadamesh.meshmonitoring.com/">Canada Mesh</a>'),
+    ('<a href="https://cartoyyc.meshmonitoring.com/">Map</a>', '<a href="https://meshdash.meshmonitoring.com/">Map</a>'),
+    ('<a href="https://corescopeyyc.meshmonitoring.com/#/packets">Packets</a>', '<a href="https://meshview2.meshmonitoring.com/">Packets</a>'),
+    ('<a href="https://cartoyyc.meshmonitoring.com/">YYC Map</a><a href="https://corescopeyyc.meshmonitoring.com/#/packets">YYC Packets</a>',
+     '<a href="https://meshdash.meshmonitoring.com/">MeshDash</a><a href="https://meshview2.meshmonitoring.com/">MeshView</a>'),
+    ('content="Explore the current YYC (Calgary) MeshCore snapshot by role and observed route links."',
+     'content="Explore Canada\'s Meshtastic mesh from the Canadaverse MQTT, one island per province."'),
+    ('content="A cluster-first, accessible view of the current YYC MeshCore snapshot."',
+     'content="A cluster-first, accessible view of Canada\'s Meshtastic mesh."'),
+    ("Retrieving the latest YYC snapshot.", "Retrieving the latest Canada snapshot."),
+    ("YYC observations come from CoreScope (local MeshCore observers) and MeshCore Canada's Beacon. Lagoon uses no local radio.",
+     "Observations come from the Canadaverse Meshtastic MQTT (public default channels only). Lagoon uses no local radio."),
+    ("YYC totals for the last 24 hours.", "Canada-wide totals for the last 24 hours."),
+    ("This YYC Lagoon groups Calgary-area nodes into neighbourhoods by role: repeaters, rooms and companions. It is not a geographic map.",
+     "Canada Mesh puts each province on its own island, from the MQTT topic the node was heard on, laid out roughly west to east. It is not a geographic map."),
+    ("Lines represent neighbours identified by CoreScope and consecutive hops identified by Beacon.",
+     "Lines come from direct receptions by MQTT gateways, NeighborInfo reports and traceroutes."),
+    # role filter labels
+    ('value="repeater" /><span>Repeater</span>', 'value="repeater" /><span>Router</span>'),
+    ('value="companion" /><span>Companion</span>', 'value="companion" /><span>Client</span>'),
+    ('value="observer" /><span>Observer</span>', 'value="observer" /><span>Gateway</span>'),
+    # neon colour key
+    (">Repeater ↔ repeater</span>", ">Router ↔ router</span>"),
+    (">Companion ↔ repeater</span>", ">Client ↔ router</span>"),
+    (">Companion ↔ companion / room</span>", ">Client ↔ client</span>"),
+]
+
+FILES = {
+    "scripts/krabs-lagoon.js": [
+        ("document.title = `Bearspaw Den Mesh — ", "document.title = `Canada Mesh — "),
+        ("Waiting for the latest YYC snapshot.", "Waiting for the latest Canada snapshot."),
+        ('"YYC snapshot", `Collected', '"Canada snapshot", `Collected'),
+        ('"Empty YYC snapshot"', '"Empty Canada snapshot"'),
+        ("No usable YYC snapshot has been received.", "No usable Canada snapshot has been received."),
+        ("`CoreScope and Beacon counted YYC packets and active observers over", "`The Canadaverse MQTT counted packets and active gateways over"),
+        ('["Activity source", "CoreScope + Beacon"]', '["Activity source", "Canadaverse MQTT"]'),
+        ('["Observer region", node.cluster]', '["Province", node.cluster]'),
+        ('["Observer facet", node.observer ? "Yes" : "No"]', '["MQTT gateway", node.observer ? "Yes" : "No"]'),
+        # Meshtastic role names everywhere the page prints a role
+        ("label.textContent = role[0].toUpperCase() + role.slice(1);",
+         f"label.textContent = ({MT_ROLE})[role] || role;"),
+        ("`${node.role[0].toUpperCase() + node.role.slice(1)} in the current public snapshot.`",
+         f"`${{({MT_ROLE})[node.role] || node.role}} in the current public snapshot.`"),
+        ("${node.name}, ${node.role}, ", f"${{node.name}}, ${{({MT_ROLE})[node.role] || node.role}}, "),
+        ("`${node.role} · ${node.status}", f"`${{({MT_ROLE})[node.role] || node.role}} · ${{node.status}}"),
+        ("`${node.name} — ${node.role}, ", f"`${{node.name}} — ${{({MT_ROLE})[node.role] || node.role}}, "),
+        ("`${node.name} ${node.cluster} ${node.role} ${status}`",
+         f"`${{node.name}} ${{node.cluster}} ${{node.role}} ${{({MT_ROLE})[node.role] || \"\"}} ${{status}}`"),
+    ],
+    # Province islands: size from node count, homes placed west to east.
+    "scripts/krabs-lagoon/layout.js": [
+        ("    const home = /Repeaters$/.test(name) ? [720, 330] : /Companions$/.test(name) ? [265, 400] : /Rooms$/.test(name) ? [1000, 640] : null;\n",
+         "    const home = ({\"Yukon\": [150, 150], \"NWT\": [330, 130], \"Nunavut\": [560, 120],\n"
+         "      \"British Columbia\": [150, 420], \"Alberta\": [360, 430], \"Saskatchewan\": [550, 470], \"Manitoba\": [700, 390],\n"
+         "      \"Ontario\": [790, 600], \"Quebec\": [960, 400], \"New Brunswick\": [1060, 590], \"PEI\": [1150, 520],\n"
+         "      \"Nova Scotia\": [1140, 680], \"Newfoundland\": [1130, 250], \"Canada\": [560, 700]})[name] || null;\n"),
+        ("    const island = /Repeaters$/.test(name) ? 120 : /Companions$/.test(name) ? 108 : /Rooms$/.test(name) ? 80 : 0;\n",
+         "    const island = Math.max(34, Math.min(100, 24 + Math.sqrt(members.length) * 6));\n"),
+        ("    const clusterRadius = island ? innerRadius + Math.max(40, Math.min(120, Math.sqrt(members.length) * 14))\n",
+         "    const clusterRadius = island ? innerRadius + Math.max(26, Math.min(110, Math.sqrt(members.length) * 9))\n"),
+    ],
+}
+
+
+def patch(text, reps):
+    missed = []
+    for old, new in reps:
+        if old in text:
+            text = text.replace(old, new)
+        else:
+            missed.append(old[:70])
+    return text, missed
+
+
+def main(index_path):
+    index = Path(index_path)
+    public = index.parent
+    total = done = 0
+    for file, reps in [(index, INDEX)] + [(public / rel, reps) for rel, reps in FILES.items()]:
+        text, missed = patch(file.read_text(encoding="utf-8"), reps)
+        file.write_text(text, encoding="utf-8")
+        for m in missed:
+            print(f"brand_canada: {file.name}: text not found, left as is: {m}")
+        total += len(reps)
+        done += len(reps) - len(missed)
+    print(f"brand_canada: {done}/{total} replacements applied")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else "/site/public/index.html")

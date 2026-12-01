@@ -1,0 +1,36 @@
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = Path(os.environ.get("LAGOON_UPSTREAM", "/home/claude/src/Krabs-Lagoon"))
+sys.path.insert(0, str(ROOT))
+import brand_canada  # noqa: E402
+import brand_yyc  # noqa: E402
+
+
+class BrandTests(unittest.TestCase):
+    def test_both_passes_apply_to_pinned_upstream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            public = Path(tmp) / "public"
+            shutil.copytree(UPSTREAM / "public", public)
+            brand_yyc.main(str(public / "index.html"))
+            brand_canada.main(str(public / "index.html"))
+            html = (public / "index.html").read_text(encoding="utf-8")
+            self.assertIn("<title>Canada Mesh | MeshMonitoring</title>", html)
+            self.assertIn('<span>Router</span>', html)
+            self.assertIn('https://github.com/wykweb/canadamesh">GitHub</a>', html)
+            self.assertIn('href="https://meshmonitoring.com/"', html)
+            for word in ("CoreScope", "Beacon"):
+                self.assertNotIn(word, html)
+            for rel, reps in brand_canada.FILES.items():
+                text = (public / rel).read_text(encoding="utf-8")
+                for _, new in reps:
+                    self.assertIn(new, text, rel)
+
+
+if __name__ == "__main__":
+    unittest.main()
