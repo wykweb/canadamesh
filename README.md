@@ -2,7 +2,7 @@
 
 **Live:** https://canadamesh.meshmonitoring.com
 
-A Canada-wide **Meshtastic** edition of the Krabs Lagoon, with the Bearspaw Den artwork. Nodes are grouped into
+A Canada-wide **Meshtastic**  (https://wiki.mt.gt/) edition of the Krabs Lagoon, with the Bearspaw Den artwork. Nodes are grouped into
 one island per province, laid out roughly west to east.
 
 ## Provinces and the "Canada (msh/CA)" island
